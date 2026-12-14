@@ -31,7 +31,9 @@ export default function QueryProvider({ children }: { children?: ReactNode }) {
   useEffect(() => {
     if (prev.current === asOf) return
     prev.current = asOf
-    void client.resetQueries()
+    // Abort in-flight and queued requests for the previous date first, so a
+    // switch doesn't leave the old date's queries still running on the server.
+    void client.cancelQueries().then(() => client.resetQueries())
   }, [asOf, client])
 
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>

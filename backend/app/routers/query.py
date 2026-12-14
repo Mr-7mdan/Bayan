@@ -4010,6 +4010,15 @@ def run_query_spec(payload: QuerySpecRequest, db: Session = Depends(get_db), act
                         _validated_where[k] = v
             else:
                 _validated_where = _where_source
+
+            # Empty __cols means the probe failed (e.g. a connection blip), not that the
+            # table has no columns. Dropping "unknown" filters here would return an
+            # unfiltered total as if it were the answer; keep the request as sent and
+            # let the real query succeed or raise.
+            if not __cols:
+                _validated_x, _validated_y, _validated_legend = spec.x, spec.y, spec.legend
+                _validated_series = spec.series if hasattr(spec, 'series') else None
+                _validated_where = _where_source
             
             # Override spec fields with validated values for this query
             spec = payload.spec.model_copy(update={
@@ -4167,9 +4176,15 @@ def run_query_spec(payload: QuerySpecRequest, db: Session = Depends(get_db), act
                         _validated_where[k] = v
                         continue
                     # Check if column exists in available_cols_direct OR if it's a computed column in expr_map
-                    if _norm_name(base_col) in available_cols_direct or (expr_map and base_col in expr_map):
+                    if _norm_name(base_col) in available_cols_direct_norm or (expr_map and base_col in expr_map):
                         _validated_where[k] = v
             else:
+                _validated_where = _where_source
+
+            # Probe failed: keep the request as sent (see the transform branch above).
+            if not available_cols_direct:
+                _validated_x, _validated_y, _validated_legend = spec.x, spec.y, spec.legend
+                _validated_series = spec.series if hasattr(spec, 'series') else None
                 _validated_where = _where_source
             
             spec = payload.spec.model_copy(update={

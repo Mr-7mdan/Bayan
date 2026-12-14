@@ -20,14 +20,25 @@ const ChartCard = dynamic(() => import('@/components/widgets/ChartCard'), { ssr:
 const _REPORT_QUERY_CONCURRENCY = 6
 let _reportQueryActive = 0
 const _reportQueryQueue: Array<() => void> = []
-function _reportQueryAcquire(): Promise<void> {
-  return new Promise((resolve) => {
+function _reportQueryAcquire(signal?: AbortSignal): Promise<void> {
+  // Abortable: when the As-of date or filters change, queued requests for the old
+  // values are dropped instead of still hitting the server.
+  return new Promise((resolve, reject) => {
+    const aborted = () => reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+    if (signal?.aborted) return aborted()
     if (_reportQueryActive < _REPORT_QUERY_CONCURRENCY) {
       _reportQueryActive++
       resolve()
-    } else {
-      _reportQueryQueue.push(() => { _reportQueryActive++; resolve() })
+      return
     }
+    const go = () => { signal?.removeEventListener('abort', onAbort); _reportQueryActive++; resolve() }
+    const onAbort = () => {
+      const i = _reportQueryQueue.indexOf(go)
+      if (i >= 0) _reportQueryQueue.splice(i, 1)
+      aborted()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    _reportQueryQueue.push(go)
   })
 }
 function _reportQueryRelease(): void {
@@ -173,7 +184,7 @@ function buildVarQueryOptions(variable: ReportVariable, globalFilters: Record<st
     queryKey: ['report-var', variable.id, variable.datasourceId, variable.source, variable.value?.field, variable.value?.agg, variable.value?.avgDateField, variable.value?.avgNumerator, variable.value?.applyHolidays, JSON.stringify(variable.where), JSON.stringify(globalFilters), variable.multiplyBy, variable.divideBy, variable.roundMode, variable.roundDecimals, getQueryAsOf()],
     queryFn: async ({ signal }) => {
       if (!variable.source || !variable.value?.field) return null
-      await _reportQueryAcquire()
+      await _reportQueryAcquire(signal)
       try {
       const agg = variable.value.agg && variable.value.agg !== 'none' ? variable.value.agg : null
       const field = variable.value.field
@@ -819,7 +830,7 @@ export default function ReportCard({
 
   // Build resolved values map
   const resolvedValues = useMemo(() => {
-    const rv: Record<string, { value: unknown; loading: boolean }> = {}
+    const rv: Record<string, { value: unknown; loading: boolean; failed?: boolean }> = {}
 
     // Query-based variables
     queryVars.forEach((v, i) => {
@@ -828,9 +839,10 @@ export default function ReportCard({
       if (q?.isError) {
         console.error(`[ReportCard] Query ERROR for var=${v.name}:`, q.error)
       }
-      const raw = q?.data ?? null
+      // A failed query shows a dash, never its last cached number
+      const raw = q?.isError ? null : (q?.data ?? null)
       const val = (v.reverseSign && typeof raw === 'number') ? -raw : raw
-      rv[v.id] = { value: val, loading: q?.isLoading ?? false }
+      rv[v.id] = { value: val, loading: q?.isLoading ?? false, failed: q?.isError ?? false }
       // Debug: log resolved value
       if (!q?.isLoading) {
         console.log(`[ReportCard] Resolved var=${v.name}: raw=${raw}, val=${val}, isError=${q?.isError}, status=${q?.status}`)
@@ -927,13 +939,22 @@ export default function ReportCard({
         try {
           let expr = v.expression!
           let anyLoading = false
+          let anyFailed = false
           for (const refVar of sortedVars) {
             if (refVar.id === v.id) continue
             if (!varRegex(refVar.name).test(v.expression!)) continue
             const ref = rv[refVar.id]
             if (!ref || ref.loading) { anyLoading = true; break }
+            // A partial sum must not be shown as a total
+            if (ref.failed) { anyFailed = true; break }
             const val = typeof ref.value === 'number' ? ref.value : parseFloat(String(ref.value || 0))
             expr = expr.replace(varRegex(refVar.name), String(val))
+          }
+          if (anyFailed) {
+            rv[v.id] = { value: null, loading: false, failed: true }
+            pendingExpr.delete(v.id)
+            progress = true
+            continue
           }
           // Check if any variable names remain unsubstituted
           const unresolvedRef = sortedVars.some(
@@ -983,7 +1004,9 @@ export default function ReportCard({
         fresh = queryClient.getQueryData<SyncFreshness[]>(['report-sync-freshness', syncKeyRef.current])
       } catch (err) {
         console.error('[ReportCard] PDF refresh failed', err)
-        setPdfError('PDF not created: some figures could not be recalculated. Check the connection and try again.')
+        const failed = queryClient.getQueryCache().findAll({ queryKey: ['report-var'], type: 'active' }).filter(q => q.state.status === 'error')
+        const why = String((failed[0]?.state.error as Error | undefined)?.message || (err as Error)?.message || 'unknown error').replace(/^HTTP \d+:\s*/, '').slice(0, 160)
+        setPdfError(`PDF not created: ${failed.length || 'some'} figure(s) could not be recalculated (${why}). Nothing was exported.`)
         return
       }
       // Let React paint the refreshed values before capturing.

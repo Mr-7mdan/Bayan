@@ -455,9 +455,30 @@ def _format_report_value(raw: Any, variable: dict, format_override: Optional[str
 
 
 def _resolve_report_variables(db: Session, variables: list[dict], global_filters: Optional[dict] = None) -> dict[str, Any]:  # noqa: E501
-    """Resolve all report variables server-side. Returns {variable_id: resolved_value}."""
+    """Resolve all report variables server-side. Returns {variable_id: resolved_value}.
+
+    A query that fails resolves to None (shown as a dash), and so does every
+    expression built on it: a partial sum must not be printed as a total.
+    """
     resolved: dict[str, Any] = {}
     gf = global_filters or {}
+    failed: set[str] = set()    # variable ids whose query (or a dependency's) failed
+    dead_ds: set[str] = set()   # datasources that used up their retries; don't wait on them again
+
+    def _run(req: QuerySpecRequest):
+        ds_key = str(req.datasourceId or '')
+        delays = () if ds_key in dead_ds else (1, 3)
+        for delay in delays:
+            try:
+                return run_query_spec(req, db)
+            except Exception as e:
+                logger.warning("Report query failed, retrying in %ss: %s", delay, e)
+                time.sleep(delay)
+        try:
+            return run_query_spec(req, db)
+        except Exception:
+            dead_ds.add(ds_key)
+            raise
 
     # Pass 1: query-based and datetime variables
     for v in variables:
@@ -579,7 +600,7 @@ def _resolve_report_variables(db: Session, variables: list[dict], global_filters
                 spec['where'] = where
             try:
                 req = QuerySpecRequest(spec=spec, datasourceId=v.get('datasourceId'), limit=1000, offset=0, includeTotal=False)
-                res = run_query_spec(req, db)
+                res = _run(req)
                 cols = list(res.columns or [])
                 rows = list(res.rows or [])
                 if rows:
@@ -595,8 +616,9 @@ def _resolve_report_variables(db: Session, variables: list[dict], global_filters
                 else:
                     resolved[vid] = None
             except Exception as e:
-                logger.warning("Failed to resolve report variable %s: %s", vid, e)
+                logger.error("Failed to resolve report variable %s (%s): %s", v.get('name'), vid, e)
                 resolved[vid] = None
+                failed.add(vid)
         else:
             where = {**(v.get('where') or {}), **gf}
             # Strip stale __gte/__lt for any field that has a __date_preset, then resolve
@@ -612,13 +634,14 @@ def _resolve_report_variables(db: Session, variables: list[dict], global_filters
                 spec_raw['where'] = where
             try:
                 req = QuerySpecRequest(spec=spec_raw, datasourceId=v.get('datasourceId'), limit=1, offset=0, includeTotal=False)
-                res = run_query_spec(req, db)
+                res = _run(req)
                 rows = list(res.rows or [])
                 raw_val = rows[0][0] if rows and isinstance(rows[0], list) and rows[0] else None
                 resolved[vid] = _apply_var_post_calc(raw_val, v)
             except Exception as e:
-                logger.warning("Failed to resolve report variable %s: %s", vid, e)
+                logger.error("Failed to resolve report variable %s (%s): %s", v.get('name'), vid, e)
                 resolved[vid] = None
+                failed.add(vid)
 
     # Pass 2: expression variables — iterate until stable to handle nested dependencies
     # (e.g. NetRevenueYTDDA = GrossRevenueYTDDA - CostYTDDA, where both are also expressions)
@@ -639,6 +662,7 @@ def _resolve_report_variables(db: Session, variables: list[dict], global_filters
             try:
                 eval_expr = expr
                 has_unresolved_dep = False
+                has_failed_dep = False
                 for ref in variables:
                     if ref.get('id') == vid:
                         continue
@@ -652,6 +676,9 @@ def _resolve_report_variables(db: Session, variables: list[dict], global_filters
                     if ref_val is None and str(ref.get('id') or '') in unresolved_ids:
                         has_unresolved_dep = True
                         break
+                    if str(ref.get('id') or '') in failed:
+                        has_failed_dep = True
+                        break
                     try:
                         num_val = float(ref_val if ref_val is not None else 0)
                     except (TypeError, ValueError):
@@ -659,6 +686,12 @@ def _resolve_report_variables(db: Session, variables: list[dict], global_filters
                     eval_expr = _re.sub(r'\b' + _re.escape(ref_name) + r'\b', str(num_val), eval_expr)
                 if has_unresolved_dep:
                     continue  # retry in next pass
+                if has_failed_dep:
+                    resolved[vid] = None
+                    failed.add(vid)
+                    unresolved_ids.discard(vid)
+                    newly_resolved += 1
+                    continue
                 # Safe eval: only allow numbers and arithmetic
                 allowed = set('0123456789.+-*/() ')
                 if all(c in allowed for c in eval_expr.strip()):

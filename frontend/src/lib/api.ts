@@ -502,7 +502,7 @@ async function http<T>(path: string, init?: RequestInit, timeoutMs = 15000): Pro
       if (ex) return await ex
       const p: Promise<T> = (async () => {
         let attempt = 0
-        const max429 = 2
+        const max429 = 10  // 429 = back-pressure; honour Retry-After rather than fail
         let res: Response
         while (true) {
           res = await fetch(`${getApiBase()}${finalPath}`.replace(/\/$/, ''), {
@@ -562,7 +562,7 @@ async function http<T>(path: string, init?: RequestInit, timeoutMs = 15000): Pro
       }
     }
     let attempt = 0
-    const max429 = 2
+    const max429 = 10  // 429 = back-pressure; honour Retry-After rather than fail
     let res: Response
     while (true) {
       res = await fetch(`${getApiBase()}${finalPath}`.replace(/\/$/, ''), {
