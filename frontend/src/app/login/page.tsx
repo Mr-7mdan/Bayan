@@ -29,13 +29,6 @@ export default function LoginPage() {
   // Versions for footer
   const [backendVer, setBackendVer] = useState<string | null>(null)
   const [frontendVer, setFrontendVer] = useState<string | null>(null)
-  // Signup dialog state
-  const [signupOpen, setSignupOpen] = useState(false)
-  const [suName, setSuName] = useState('')
-  const [suEmail, setSuEmail] = useState('')
-  const [suPassword, setSuPassword] = useState('')
-  const [suBusy, setSuBusy] = useState(false)
-  const [suError, setSuError] = useState<string | null>(null)
   // Reset password dialog state
   const [resetOpen, setResetOpen] = useState(false)
   const [rpEmail, setRpEmail] = useState('')
@@ -197,51 +190,7 @@ export default function LoginPage() {
               {loading ? t('submitting') : t('submit')}
             </Button>
           </form>
-          <div className="mt-4 text-center text-sm text-gray-600 dark:text-gray-300">
-            {t('noAccount')}{' '}
-            <button type="button" className="text-blue-600 dark:text-blue-400 hover:underline" onClick={() => setSignupOpen(true)}>{t('createOne')}</button>
-          </div>
         </div>
-
-        {/* Signup Dialog */}
-        <Dialog.Root open={signupOpen} onOpenChange={setSignupOpen}>
-          <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/40" />
-            <Dialog.Content className="fixed left-1/2 top-1/2 z-[70] w-[440px] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[hsl(var(--border))] bg-card p-4 shadow-modal">
-              <Dialog.Title className="text-lg font-semibold">Create account</Dialog.Title>
-              <div className="mt-3 space-y-3">
-                <label className="text-sm block">Full Name
-                  <input className="mt-1 w-full px-2 py-1.5 rounded-md border border-[hsl(var(--border))] bg-background" value={suName} onChange={(e) => setSuName(e.target.value)} />
-                </label>
-                <label className="text-sm block">Email
-                  <input type="email" className="mt-1 w-full px-2 py-1.5 rounded-md border border-[hsl(var(--border))] bg-background" value={suEmail} onChange={(e) => setSuEmail(e.target.value)} />
-                </label>
-                <label className="text-sm block">Password
-                  <input type="password" className="mt-1 w-full px-2 py-1.5 rounded-md border border-[hsl(var(--border))] bg-background" value={suPassword} onChange={(e) => setSuPassword(e.target.value)} />
-                </label>
-                {/* Role selection removed; all signups create 'user' role */}
-                {suError && <div className="text-sm text-red-600">{suError}</div>}
-                <div className="flex items-center justify-end gap-2">
-                  <Dialog.Close asChild>
-                    <button type="button" className="text-sm px-3 py-1.5 rounded-md border hover:bg-muted">Cancel</button>
-                  </Dialog.Close>
-                  <button type="button" className="text-sm px-3 py-1.5 rounded-md border hover:bg-muted" disabled={suBusy || !suEmail || !suPassword} onClick={async () => {
-                    setSuBusy(true); setSuError(null);
-                    try {
-                      await Api.signup({ name: suName || suEmail.split('@')[0], email: suEmail, password: suPassword })
-                      // Auto login after signup
-                      await login(suEmail, suPassword, true)
-                      setSignupOpen(false)
-                      router.replace(nextPath as any)
-                    } catch (e: any) {
-                      setSuError(e?.message || 'Failed to signup')
-                    } finally { setSuBusy(false) }
-                  }}>{suBusy ? 'Creating…' : 'Create account'}</button>
-                </div>
-              </div>
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
 
         {/* Reset Password Dialog */}
         <Dialog.Root open={resetOpen} onOpenChange={setResetOpen}>

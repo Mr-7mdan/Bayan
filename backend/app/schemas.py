@@ -407,12 +407,6 @@ class UserRowOut(BaseModel):
     createdAt: datetime = Field(alias="created_at", serialization_alias="createdAt")
 
 
-class SignupRequest(BaseModel):
-    name: str
-    email: str
-    password: str
-
-
 class LoginRequest(BaseModel):
     email: str
     password: str

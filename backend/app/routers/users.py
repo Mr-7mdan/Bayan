@@ -34,7 +34,6 @@ from ..schemas import (
     CollectionItemOut,
     FavoriteOut,
     AddFavoriteRequest,
-    SignupRequest,
     LoginRequest,
     ChangePasswordRequest,
     ResetPasswordRequest,
@@ -240,23 +239,6 @@ def remove_dashboard_collection(
 
 
 # --- Auth endpoints ---
-@router.post("/signup", response_model=UserOut)
-def signup(payload: SignupRequest, request: Request, db: Session = Depends(get_db)) -> UserOut:
-    email = (payload.email or "").strip().lower()
-    name = (payload.name or "").strip() or email.split("@")[0]
-    role = "user"
-    existing = db.query(User).filter(User.email == email).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="Email already registered")
-    u = User(id=str(uuid4()), name=name, email=email, password_hash=hash_password(payload.password), role=role)
-    db.add(u)
-    db.commit()
-    db.refresh(u)
-    audit("auth.signup", actor_id=u.id, target_type="user", target_id=u.id, request=request, details={"email": email})
-    token = sign_session_token(u.id, u.password_hash, settings.session_ttl_seconds)
-    return UserOut(id=u.id, name=u.name, email=u.email, role=u.role, token=token)
-
-
 @router.post("/login", response_model=UserOut)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)) -> UserOut:
     email = (payload.email or "").strip().lower()
@@ -368,29 +350,6 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
     audit("user.password.admin_set", actor_id=(admin.id if admin else None), target_type="user",
           target_id=u.id, request=request)
     return {"ok": True}
-
-
-@router.post("/bootstrap-admin", response_model=UserOut)
-def bootstrap_admin(payload: SignupRequest, request: Request, db: Session = Depends(get_db)) -> UserOut:
-    """Create the very first admin user if none exists.
-    Subsequent calls are blocked once an admin exists.
-    """
-    has_admin = db.query(User).filter((User.role == "admin")).first()
-    if has_admin:
-        raise HTTPException(status_code=403, detail="Admin already exists")
-    email = (payload.email or "").strip().lower()
-    name = (payload.name or "").strip() or email.split("@")[0]
-    existing = db.query(User).filter(User.email == email).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="Email already registered")
-    u = User(id=str(uuid4()), name=name, email=email, password_hash=hash_password(payload.password), role="admin", active=True)
-    db.add(u)
-    db.commit()
-    db.refresh(u)
-    audit("user.create", actor_id=u.id, target_type="user", target_id=u.id, request=request,
-          details={"role": "admin", "bootstrap": True})
-    token = sign_session_token(u.id, u.password_hash, settings.session_ttl_seconds)
-    return UserOut(id=u.id, name=u.name, email=u.email, role=u.role, token=token)
 
 
 # --- Admin: users management ---

@@ -192,3 +192,13 @@ def test_200_own_favorites(ctx):
 def test_200_public_dashboard_no_auth(ctx):
     r = ctx["client"].get(f"/api/dashboards/public/{ctx['public_id']}")
     assert r.status_code == 200
+
+
+# ── Public registration is gone: only admins create users ──────────────────────
+def test_no_public_signup(ctx):
+    body = {"name": "x", "email": "stranger@example.com", "password": "pw-12345"}
+    for path in ("signup", "bootstrap-admin"):
+        assert ctx["client"].post(f"/api/users/{path}", json=body).status_code in (404, 405)
+    assert ctx["client"].post("/api/users/admin", json={**body, "role": "user"}).status_code == 401
+    r = ctx["client"].post("/api/users/admin", json={**body, "role": "user"}, headers=_auth(ctx["user"]))
+    assert r.status_code == 403

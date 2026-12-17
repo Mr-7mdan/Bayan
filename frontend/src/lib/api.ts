@@ -915,8 +915,6 @@ export const Api = {
     http<{ cur: { total?: number; totals?: Record<string, number> }; prev: { total?: number; totals?: Record<string, number> } }>('/query/period-totals/compare', { method: 'POST', body: JSON.stringify(payload), signal }),
   distinct: (payload: DistinctRequest, signal?: AbortSignal) => http<DistinctResponse>('/query/distinct', { method: 'POST', body: JSON.stringify(payload), signal }),
   // --- Auth / Users ---
-  signup: (payload: { name: string; email: string; password: string; role?: 'admin'|'user' }) =>
-    http<UserOut>('/users/signup', { method: 'POST', body: JSON.stringify(payload) }),
   login: (payload: { email: string; password: string }) =>
     http<UserOut>('/users/login', { method: 'POST', body: JSON.stringify(payload) }),
   changePassword: async (payload: { userId: string; oldPassword: string; newPassword: string }) => {
