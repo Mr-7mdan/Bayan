@@ -217,7 +217,7 @@ from .metrics import counter_inc
 
 from .models import AlertRule, EmailConfig, SmsConfigHadara, Dashboard, Contact
 from .security import decrypt_text
-from .routers.query import run_query_spec, _resolve_date_presets
+from .routers.query import run_query_spec, _load_holidays, _resolve_date_presets
 from .schemas import QuerySpecRequest, QueryResponse
 from datetime import datetime, timedelta
 from .config import settings
@@ -507,7 +507,7 @@ def _resolve_report_variables(db: Session, variables: list[dict], global_filters
             _working_week_start_dow = _infer_week_start(_weekend_days)
 
             def _prev_wd(d: datetime) -> datetime:
-                return _prev_workday(d, _weekend_days)
+                return _prev_workday(d, _weekend_days, _load_holidays())
 
             def _start_of_week(d: datetime) -> datetime:
                 return _dp_week_start(d, _cal_week_start)
@@ -596,6 +596,8 @@ def _resolve_report_variables(db: Session, variables: list[dict], global_filters
                 avg_numerator = val_cfg.get('avgNumerator')
                 if avg_numerator:
                     spec['avgNumerator'] = avg_numerator
+                if val_cfg.get('applyHolidays'):
+                    spec['applyHolidays'] = True
             if where:
                 spec['where'] = where
             try:
@@ -1033,9 +1035,10 @@ def _render_report_table_html(tbl: dict, variables: list[dict], resolved: dict[s
                 _today2 = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
                 _we2 = _os2.environ.get('WEEKENDS', 'SAT_SUN').upper().strip()
                 _wdays2 = (4, 5) if _we2 == 'FRI_SAT' else (5, 6)
+                _hol2 = _load_holidays()
                 def _pwd2(d: datetime) -> datetime:
                     c = d - timedelta(days=1)
-                    while c.weekday() in _wdays2: c -= timedelta(days=1)
+                    while c.weekday() in _wdays2 or c.strftime('%Y-%m-%d') in _hol2: c -= timedelta(days=1)
                     return c
                 _WSD2 = {'SUN': 0, 'MON': 1, 'TUE': 2, 'WED': 3, 'THU': 4, 'FRI': 5, 'SAT': 6}
                 _wsd2 = _WSD2.get(_os2.environ.get('WEEK_START_DAY', 'SUN').upper().strip(), 0)

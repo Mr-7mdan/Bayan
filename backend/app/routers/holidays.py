@@ -50,6 +50,17 @@ def list_holidays(db: Session = Depends(_get_db), user: User | None = Depends(re
     return db.query(HolidayRule).order_by(HolidayRule.name).all()
 
 
+@router.get("/dates", response_model=list[str])
+def holiday_dates():
+    """Holiday dates (YYYY-MM-DD) for last, this and next year.
+
+    No login needed: public dashboards show a "last working day" label too, and
+    this returns bare dates only.
+    """
+    from .query import _load_holidays
+    return sorted(_load_holidays())
+
+
 @router.post("", response_model=HolidayRuleResponse)
 def create_holiday(body: HolidayRuleCreate, db: Session = Depends(_get_db), admin: User | None = Depends(require_admin)):
     rule = HolidayRule(id=str(uuid4()), **body.model_dump())

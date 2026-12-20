@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import dynamic from 'next/dynamic'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { QueryApi, asOfNow, getQueryAsOf, type SyncFreshness } from '@/lib/api'
+import { Api, QueryApi, asOfNow, getQueryAsOf, type SyncFreshness } from '@/lib/api'
 import { useAuth } from '@/components/providers/AuthProvider'
 import { useFilters } from '@/components/providers/FiltersProvider'
 import type { WidgetConfig, ReportElement, ReportVariable, ReportTableCell } from '@/types/widgets'
@@ -73,6 +73,17 @@ function formatDateStr(date: Date, pattern: string): string {
   return result
 }
 
+// Holiday dates (YYYY-MM-DD) from the admin Holidays page; set by ReportCard.
+let _holidays: Set<string> = new Set()
+// Last working day strictly before d: skips weekends and holidays.
+function prevWorkday(d: Date): Date {
+  const we = ((typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_WEEKENDS) || 'SAT_SUN').toUpperCase() === 'FRI_SAT' ? [5, 6] : [0, 6]
+  const c = new Date(d.getFullYear(), d.getMonth(), d.getDate())
+  do c.setDate(c.getDate() - 1)
+  while (we.includes(c.getDay()) || _holidays.has(formatDateStr(c, 'yyyy-MM-dd')))
+  return c
+}
+
 // Resolve a datetime expression (period cell type) to a display string — no variable needed
 function resolveDatetimeExprToString(expr: string | PresetConfig): string {
   // Handle structured PresetConfig objects
@@ -92,7 +103,6 @@ function resolveDatetimeExprToString(expr: string | PresetConfig): string {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const _weekendsEnv = (typeof process !== 'undefined' && (process.env?.NEXT_PUBLIC_WEEKENDS || '')) || 'SAT_SUN'
   const weekendDaysJs = _weekendsEnv.toUpperCase() === 'FRI_SAT' ? [5, 6] : [0, 6]
-  const prevWorkday = (d: Date) => { const c = new Date(d); c.setDate(c.getDate()-1); while (weekendDaysJs.includes(c.getDay())) c.setDate(c.getDate()-1); return c }
   const _WSD_MAP: Record<string,number> = { SUN:0, MON:1, TUE:2, WED:3, THU:4, FRI:5, SAT:6 }
   const wsdNum = _WSD_MAP[((typeof process !== 'undefined' && (process.env?.NEXT_PUBLIC_WEEK_START_DAY||''))||'SUN').toUpperCase()] ?? 0
   const startOfWeek = (d: Date) => { const s = new Date(d.getFullYear(),d.getMonth(),d.getDate()); s.setDate(s.getDate()-((s.getDay()-wsdNum+7)%7)); return s }
@@ -735,16 +745,9 @@ function ReportElementView({ element, variables, resolvedValues, allWidgets }: {
 // Snapshot (DuckDB) tables are only as fresh as their last sync. A report's figures
 // for trading day D are final only if the table synced after D closed (midnight
 // after D). Returns the tables that fail that test, with a human reason.
-function lastWorkingDay(ref: Date): Date {
-  const we = ((typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_WEEKENDS) || 'SAT_SUN').toUpperCase() === 'FRI_SAT' ? [5, 6] : [0, 6]
-  const d = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate())
-  d.setDate(d.getDate() - 1)
-  while (we.includes(d.getDay())) d.setDate(d.getDate() - 1)
-  return d
-}
 function staleSources(fresh: SyncFreshness[] | undefined): { source: string; reason: string }[] {
   if (!fresh) return []
-  const td = lastWorkingDay(asOfNow())
+  const td = prevWorkday(asOfNow())
   const closedAt = new Date(td.getFullYear(), td.getMonth(), td.getDate() + 1)
   const tdLabel = td.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' })
   return fresh.flatMap(f => {
@@ -814,12 +817,14 @@ export default function ReportCard({
     staleTime: 0,
     refetchInterval: 5 * 60_000,
   })
+  const holidaysQ = useQuery({ queryKey: ['holiday-dates'], queryFn: () => Api.holidayDates(), enabled: !builderActive, staleTime: 5 * 60_000 })
+  _holidays = useMemo(() => new Set(holidaysQ.data), [holidaysQ.data])
   const stale = staleSources(freshnessQ.data)
   const queryClient = useQueryClient()
   const [pdfError, setPdfError] = useState<string | null>(null)
 
   // In snapshot mode, fire widget-data-ready only after all queries have resolved
-  const allQueriesDone = queryResults.length === 0 || queryResults.every(q => !q.isLoading && !q.isFetching)
+  const allQueriesDone = !holidaysQ.isLoading && queryResults.every(q => !q.isLoading && !q.isFetching)
   useEffect(() => {
     if (!snap || !allQueriesDone) return
     const t = setTimeout(() => {
@@ -859,11 +864,6 @@ export default function ReportCard({
       // Weekends config from env (SAT_SUN or FRI_SAT)
       const _weekendsEnv = (typeof process !== 'undefined' && (process.env?.NEXT_PUBLIC_WEEKENDS || '')) || 'SAT_SUN'
       const weekendDaysJs = _weekendsEnv.toUpperCase() === 'FRI_SAT' ? [5, 6] : [0, 6]
-      const prevWorkday = (d: Date) => {
-        const c = new Date(d); c.setDate(c.getDate() - 1)
-        while (weekendDaysJs.includes(c.getDay())) c.setDate(c.getDate() - 1)
-        return c
-      }
 
       // Week start config from env
       const _WSD_MAP: Record<string, number> = { SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6 }
@@ -982,7 +982,7 @@ export default function ReportCard({
 
     return rv
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryVars, queryResults, variables])
+  }, [queryVars, queryResults, variables, holidaysQ.data])
 
   const gridRef = useRef<HTMLDivElement | null>(null)
 
@@ -1000,6 +1000,7 @@ export default function ReportCard({
       let fresh: SyncFreshness[] | undefined
       try {
         await queryClient.refetchQueries({ queryKey: ['report-var'], type: 'active' }, { throwOnError: true })
+        await queryClient.refetchQueries({ queryKey: ['holiday-dates'], type: 'active' }, { throwOnError: true })
         await queryClient.refetchQueries({ queryKey: ['report-sync-freshness'], type: 'active' }, { throwOnError: true })
         fresh = queryClient.getQueryData<SyncFreshness[]>(['report-sync-freshness', syncKeyRef.current])
       } catch (err) {

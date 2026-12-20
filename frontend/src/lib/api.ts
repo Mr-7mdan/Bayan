@@ -1071,6 +1071,7 @@ export const Api = {
   previewDatePreset: (config: { period: string; offset: string; as_of: string; range_mode: string; include_weekends: boolean; apply_holidays: boolean; weekends?: string }) =>
     http<{ gte: string; lt: string; label: string }>(`/date-presets/preview`, { method: 'POST', body: JSON.stringify(config) }),
   // --- Holiday Rules (admin) ---
+  holidayDates: () => http<string[]>(`/holidays/dates`),
   listHolidays: () => http<HolidayRuleOut[]>(`/holidays`),
   createHoliday: (payload: HolidayRuleCreate) =>
     http<HolidayRuleOut>(`/holidays`, { method: 'POST', body: JSON.stringify(payload) }),
